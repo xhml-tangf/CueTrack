@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QFrame,QHBoxLayout,QV
     QPushButton,QComboBox,QSlider,QTextEdit,QFileDialog,QColorDialog,QMessageBox,QLineEdit,QListWidget,QListWidgetItem,QMenu,QSizeGrip)
 from PySide6.QtNetwork import QLocalServer,QLocalSocket
 from cue_art import label,button,font,icon,pix,ACCENT,INK
+from cue_feedback import Activity,SignalMark,STAGES
 from overlay_rows import split_script
 from overlay_audio import LocalAudio,ROOT,microphones
 from overlay_window import Prompter
@@ -45,7 +46,11 @@ QPushButton#primary:disabled {background:#D4D0C9;color:#FFFEFA}
 QPushButton#primary {font-size:15px;border-radius:8px}
 QPushButton#quiet {border:1px solid #DDD9D1;background:#FFF;border-radius:6px;padding:0 10px;font-size:13px}
 QPushButton#quiet:hover {background:#F7F5F1}
-QPushButton#link {color:#615E58;padding:3px 6px;font-size:13px}
+QPushButton#link {color:#615E58;padding:4px 7px;font-size:13px}
+QPushButton#link:disabled {color:#AAA59C}
+QPushButton:focus,QComboBox:focus {border:1px solid #B64B2F}
+QPushButton#primary:focus {border:2px solid #B64B2F}
+QLineEdit#search:focus {background:#FFF;border:1px solid #BDB5AA}
 QPushButton#link:checked {color:#933A20;background:#F5EBE5}
 QTextEdit,QLineEdit {background:transparent;color:#2E2C27;border:none;padding:0;selection-background-color:#EFD4C6;selection-color:#28231D}
 QLineEdit#search {border-radius:6px;background:#EAE8E3;color:#403C36;padding:3px 9px;font-size:13px}
@@ -82,7 +87,7 @@ def action(text,callback,style="link",glyph=None):
     b=QPushButton(text)
     b.setObjectName(style)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
-    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     if glyph:b.setIcon(icon(glyph,"#615E58",16))
     b.clicked.connect(callback)
     return b
@@ -131,6 +136,9 @@ class Panel(QWidget,Appearance):
         self.waiting=False
         self.running=False
         self.pending_preview=None
+        self.preheat_pending=preheat
+        self.trouble=False
+        self.undo_key=None
         self.audio=LocalAudio(self)
         self.location=(0,0)
         self.error_dialog=None
@@ -147,6 +155,7 @@ class Panel(QWidget,Appearance):
         self.audio.message.connect(self.event_message)
         self.audio.error.connect(self.failure)
         self.audio.level.connect(self.prompt.set_level)
+        self.audio.level.connect(self.signal_mark.level)
         self.save_timer=QTimer(self,interval=260,singleShot=True)
         self.save_timer.timeout.connect(self.persist)
         self.edit_timer=QTimer(self,interval=90,singleShot=True)
@@ -164,7 +173,7 @@ class Panel(QWidget,Appearance):
             key=next((r["id"] for r in rows if r["id"]==self.prefs["active"]),rows[0]["id"])
         self.load_doc(key)
         self.update_color()
-        self.set_status("正在预热模型" if preheat else "准备就绪")
+        self.set_status("准备语音识别" if preheat else "模型未加载")
         self.restore_geometry()
         self.prompt.show()
         self.prompt.raise_()
@@ -177,7 +186,12 @@ class Panel(QWidget,Appearance):
         QShortcut(QKeySequence("Ctrl+N"),self,activated=self.new_doc)
         QShortcut(QKeySequence("Ctrl+O"),self,activated=self.import_text)
         QShortcut(QKeySequence("Escape"),self,activated=self.fold)
-        if preheat:QTimer.singleShot(80,self.audio.launch)
+        if preheat:QTimer.singleShot(0,self.preheat)
+
+    def preheat(self):
+        if not self.preheat_pending or self.exiting:return
+        self.preheat_pending=False
+        self.audio.launch()
 
     def build(self):
         root=layout(QVBoxLayout,self,(1,1,1,1))
@@ -189,12 +203,17 @@ class Panel(QWidget,Appearance):
         head.addWidget(logo)
         head.addWidget(name)
         head.addStretch()
-        self.state=label("",12,"#76726B")
+        self.signal_mark=SignalMark()
+        head.addWidget(self.signal_mark)
+        self.state=label("",13,"#504E47")
         head.addWidget(self.state)
-        self.release=action("释放显存",self.release_model)
+        self.release=action("释放显存",self.engine_action)
         self.release.setToolTip("卸载本地识别模型，下次开始时再预热")
         head.addWidget(self.release)
         head.addSpacing(12)
+        divider=line(True)
+        divider.setFixedHeight(18)
+        head.addWidget(divider)
         head.addWidget(button("min","收起控制台，保留提词窗",self.fold,32,INK))
         head.addWidget(button("close","退出 CueTrack",self.quit_app,32,INK))
         root.addLayout(head)
@@ -208,9 +227,9 @@ class Panel(QWidget,Appearance):
         self.total=label("",13,"#807C74")
         row.addWidget(self.total)
         row.addStretch()
-        self.load_btn=button("folder","导入文稿 · Ctrl+O",self.import_text,30,INK)
-        self.new_btn=button("add","新建文稿 · Ctrl+N",self.new_doc,30,INK,21)
-        row.addWidget(self.load_btn)
+        self.new_btn=action(" 新建",self.new_doc,"quiet","add")
+        self.new_btn.setToolTip("新建文稿 · Ctrl+N")
+        self.new_btn.setFixedHeight(30)
         row.addWidget(self.new_btn)
         left.addLayout(row)
         self.search=QLineEdit()
@@ -219,6 +238,7 @@ class Panel(QWidget,Appearance):
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search","#89857E",16),QLineEdit.ActionPosition.LeadingPosition)
         self.search.setFixedHeight(33)
+        self.search.setAccessibleName("搜索文稿标题和正文")
         self.search.textChanged.connect(self.list_docs)
         left.addWidget(self.search)
         self.docs=QListWidget()
@@ -233,13 +253,15 @@ class Panel(QWidget,Appearance):
         content=layout(QVBoxLayout)
         toolbar=layout(QHBoxLayout,margin=(28,13,21,10),spacing=5)
         self.count=label("",12,"#77736B")
-        self.saved=label("",12,"#77736B")
+        self.saved=label("",12,"#68766A")
         toolbar.addWidget(self.saved)
         toolbar.addWidget(self.count)
         toolbar.addStretch()
         self.prompt_btn=action("隐藏提词窗",lambda:self.set_prompt_visible(not self.prompt.isVisible()))
         toolbar.addWidget(self.prompt_btn)
         self.load_text=action(" 导入",self.import_text,glyph="folder")
+        self.load_text.setToolTip("导入 TXT 或 Markdown 文稿 · Ctrl+O")
+        self.load_btn=self.load_text
         toolbar.addWidget(self.load_text)
         self.style_toggle=action(" 提词样式",self.show_style,glyph="sliders")
         self.style_toggle.setCheckable(True)
@@ -262,14 +284,16 @@ class Panel(QWidget,Appearance):
         f.setLetterSpacing(f.SpacingType.AbsoluteSpacing,.25)
         self.editor.setFont(f)
         self.editor.document().setDocumentMargin(0)
-        self.editor.setPlaceholderText("在这里输入或粘贴讲稿…")
+        self.editor.setPlaceholderText("输入或粘贴讲稿，按回车分句。文稿会自动保存在本机。")
         self.editor.setTabChangesFocus(True)
         self.editor.setMinimumWidth(195)
         self.editor.setAccessibleName("提词讲稿")
         page.addWidget(self.editor,1)
         actions=layout(QHBoxLayout,spacing=7)
-        self.restart=action(" 从头开始",lambda:self.seek(0),glyph="start")
-        self.from_here=action(" 从光标处开始",self.from_cursor,glyph="pin")
+        self.restart=action(" 回到首句",lambda:self.seek(0),glyph="start")
+        self.from_here=action(" 定位到光标",self.from_cursor,glyph="pin")
+        self.restart.setToolTip("把提词窗移到第一句")
+        self.from_here.setToolTip("把提词窗移到光标所在的句子")
         actions.addWidget(self.restart)
         actions.addWidget(self.from_here)
         actions.addStretch()
@@ -279,7 +303,25 @@ class Panel(QWidget,Appearance):
         carrier.addLayout(page,1)
         self.build_styles(carrier,action,line,layout)
         content.addLayout(carrier,1)
+        self.notice=QWidget()
+        self.notice.setStyleSheet("QWidget#notice {background:#F3F5EF}")
+        self.notice.setObjectName("notice")
+        note=layout(QHBoxLayout,self.notice,(24,5,17,5),6)
+        self.note_text=label("",13,"#395444")
+        self.note_text.setTextFormat(Qt.TextFormat.PlainText)
+        note.addWidget(self.note_text,1)
+        self.undo_btn=action("撤销归档",self.undo_archive,glyph="restore")
+        note.addWidget(self.undo_btn)
+        note.addWidget(button("close","关闭提示",self.notice.hide,26,INK,14))
+        self.note_timer=QTimer(self,interval=3800,singleShot=True)
+        self.note_timer.timeout.connect(self.notice.hide)
+        self.notice.hide()
+        content.addWidget(self.notice)
         content.addWidget(line())
+        self.activity=Activity()
+        self.activity.cancel.clicked.connect(self.cancel_loading)
+        self.activity.tick.connect(self.progress_tick)
+        content.addWidget(self.activity)
         bottom=layout(QHBoxLayout,margin=(24,16,24,16),spacing=10)
         self.lang=Combo()
         for text,code in [("中英混读","mix"),("中文","zh"),("英文","en")]:
@@ -294,16 +336,19 @@ class Panel(QWidget,Appearance):
             for n,text in microphones():self.device.addItem(icon("mic",INK,15),text,n)
         except Exception:pass
         self.device.setCurrentIndex(max(0,self.device.findText(self.prefs["device"])))
+        self.device.currentTextChanged.connect(self.device.setToolTip)
+        self.device.setToolTip(self.device.currentText())
         for title,combo in (("识别语言",self.lang),("麦克风",self.device)):
             combo.setFixedHeight(36)
             combo.setAccessibleName(title)
             combo.currentIndexChanged.connect(self.persist)
             bottom.addWidget(combo)
         bottom.addStretch()
-        self.fold_btn=action("收起面板",self.fold)
+        self.fold_btn=action("只看提词窗",self.fold)
+        self.fold_btn.setToolTip("收起文稿库，双击提词文字即可恢复 · Esc")
         bottom.addWidget(self.fold_btn)
         self.start_btn=action(" 开始跟稿",self.toggle,"primary")
-        self.start_btn.setFixedSize(144,42)
+        self.start_btn.setFixedSize(150,42)
         self.start_btn.setToolTip("Ctrl + Enter")
         self.start_btn.setIconSize(QSize(17,17))
         bottom.addWidget(self.start_btn)
@@ -313,6 +358,28 @@ class Panel(QWidget,Appearance):
         self.grip=QSizeGrip(self)
         self.grip.setFixedSize(18,18)
         self.grip.setToolTip("拖动调整文稿库大小")
+        QShortcut(QKeySequence("Ctrl+F"),self,activated=self.find_doc)
+
+    def find_doc(self):
+        if not self.sidebar.isVisible():self.style_toggle.click()
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def progress_tick(self):
+        stage=self.activity.stage
+        if stage:
+            value=(f"{int(self.activity.fraction*100)}%" if self.activity.measure
+                   else self.activity.elapsed.text())
+            name=STAGES[stage]
+            self.prompt.status.setText(f"{name}  {value}")
+            self.prompt.update(0,self.prompt.text_h,self.prompt.width(),3)
+
+    def notify(self,text,undo=None):
+        self.undo_key=undo
+        self.note_text.setText(text)
+        self.undo_btn.setVisible(undo is not None)
+        self.note_timer.start(9000 if undo is not None else 3200)
+        self.notice.show()
 
     def show_style(self,checked):
         self.drawer.setVisible(checked)
@@ -336,6 +403,7 @@ class Panel(QWidget,Appearance):
         self.grip.move(self.width()-19,self.height()-19)
         self.grip.raise_()
         self.sidebar.setVisible(self.drawer.isHidden() or self.width()>=942)
+        self.fold_btn.setVisible(self.width()>=875 or not self.sidebar.isVisible())
         if hasattr(self,"save_timer") and self.isVisible() and not self.auto_placing:
             self.manual=True
             self.save_timer.start()
@@ -393,8 +461,27 @@ class Panel(QWidget,Appearance):
 
     def release_model(self):
         if self.running or self.waiting:return
-        self.audio.shutdown()
-        self.set_status("模型已释放")
+        self.audio.shutdown(wait=False)
+        self.activity.finish()
+        self.set_status("模型已卸载")
+
+    def engine_action(self):
+        if self.audio.ready:
+            self.release_model()
+        elif not self.running and not self.waiting:
+            self.preheat_pending=False
+            self.audio.launch()
+
+    def cancel_loading(self):
+        if self.audio.ready or self.running:return
+        downloading=self.activity.stage=="download"
+        self.preheat_pending=False
+        self.audio.shutdown(wait=False)
+        self.trouble=False
+        self.waiting=False
+        self.pending_preview=None
+        self.activity.finish()
+        self.set_status("下载已暂停" if downloading else "已停止加载")
 
     def persist(self,*args):
         data=self.prefs
@@ -407,7 +494,7 @@ class Panel(QWidget,Appearance):
             tmp=self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(save,ensure_ascii=False),encoding="utf8")
             tmp.replace(self.path)
-        except OSError:self.state.setText("本地设置未保存")
+        except OSError:self.notify("未能保存设置，请检查磁盘空间和目录权限。")
 
     def list_docs(self,*args):
         self.docs.clear()
@@ -418,6 +505,7 @@ class Panel(QWidget,Appearance):
             item=QListWidgetItem()
             item.setSizeHint(QSize(0,69))
             item.setData(Qt.ItemDataRole.UserRole,key)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole,display_title(doc["title"],doc["body"]))
             self.docs.addItem(item)
             host=QWidget()
             host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -427,8 +515,12 @@ class Panel(QWidget,Appearance):
             name.setTextFormat(Qt.TextFormat.PlainText)
             name.setText(name.fontMetrics().elidedText(title,Qt.TextElideMode.ElideRight,177))
             v.addWidget(name)
-            date=datetime.fromisoformat(doc["modified"]).strftime("%m 月 %d 日")
-            subtitle=f"{date}    ·    {len(doc['body'].strip())} 字"
+            modified=datetime.fromisoformat(doc["modified"])
+            date=modified.strftime("%H:%M" if modified.date()==datetime.now().date() else "%m/%d")
+            position=doc["sentence"]
+            info=f"第 {position+1} 句" if position else f"{len(doc['body'].strip())} 字"
+            subtitle=f"{date}    ·    {info}"
+            item.setToolTip(title+"\n"+modified.strftime("%Y-%m-%d %H:%M")+"  ·  "+info)
             v.addWidget(label(subtitle,12,"#827D74"))
             self.docs.setItemWidget(item,host)
             if key==self.key:self.docs.setCurrentItem(item)
@@ -450,7 +542,7 @@ class Panel(QWidget,Appearance):
             tc.mergeBlockFormat(fmt)
             self.editor.document().clearUndoRedoStacks()
         self.apply_script(row["sentence"])
-        self.saved.setText("已保存到本机")
+        self.save_state(True)
         self.list_docs()
         self.persist()
         self.set_status(self.state.text())
@@ -470,12 +562,17 @@ class Panel(QWidget,Appearance):
             body=self.editor.toPlainText()
             old=self.library.get(self.key)
             self.library.save(self.key,title,body,self.prompt.index)
-            self.saved.setText("已保存到本机")
-            if old["title"]!=title or old["body"]!=body:self.list_docs()
+            self.save_state(True)
+            if old["title"]!=title or old["body"]!=body or (old["sentence"]!=self.prompt.index and not self.running):
+                self.list_docs()
             return True
         except (OSError,sqlite3.Error):
-            self.saved.setText("保存失败，请导出")
+            self.save_state(False)
             return False
+
+    def save_state(self,ok):
+        self.saved.setText("已保存到本机" if ok else "保存失败，请导出")
+        self.saved.setStyleSheet("color:"+("#657366" if ok else "#A6321E")+";background:transparent")
 
     def new_doc(self,*args,title="",text=""):
         if self.running or self.waiting:self.stop()
@@ -487,14 +584,26 @@ class Panel(QWidget,Appearance):
         self.search.clear()
         self.load_doc(key)
         self.editor.setFocus()
+        if text:self.notify(f"已导入文稿，共 {len(self.script)} 句")
 
     def archive_doc(self):
         if self.running or self.waiting:self.stop()
         if not self.save_doc():return
-        self.library.archive(self.key)
+        archived=self.key
+        self.library.archive(archived)
         self.search.clear()
         rows=self.library.listing()
         self.load_doc(rows[0]["id"] if rows else self.library.add())
+        self.notify("文稿已移至「已归档」",archived)
+
+    def undo_archive(self):
+        if self.undo_key is None:return
+        if self.running or self.waiting:self.stop()
+        if not self.save_doc():return
+        self.library.archive(self.undo_key,False)
+        self.search.clear()
+        self.load_doc(self.undo_key)
+        self.notify("已恢复文稿和上次阅读位置")
 
     def show_archive(self):
         menu=QMenu(self)
@@ -509,6 +618,7 @@ class Panel(QWidget,Appearance):
             self.library.archive(a.data(),False)
             self.search.clear()
             self.load_doc(a.data())
+            self.notify("文稿已恢复")
         menu.deleteLater()
 
     def from_cursor(self):
@@ -564,7 +674,9 @@ class Panel(QWidget,Appearance):
     def export_text(self):
         filename,_=QFileDialog.getSaveFileName(self,"导出文稿","讲稿.txt","文本文件 (*.txt)")
         if filename:
-            try:Path(filename).write_text(self.editor.toPlainText(),encoding="utf-8")
+            try:
+                Path(filename).write_text(self.editor.toPlainText(),encoding="utf-8")
+                self.notify("文稿已导出")
             except OSError as err:QMessageBox.warning(self,"无法导出",str(err))
 
     def import_text(self):
@@ -600,17 +712,32 @@ class Panel(QWidget,Appearance):
             scroll.setValue(scroll.value()+rect.top()-height//4)
 
     def set_status(self,text):
-        self.state.setText(text)
+        stage=self.activity.stage
+        if stage:
+            text=STAGES[stage]
+        self.state.setText(("等待自动开始" if self.waiting else "麦克风未开启") if stage and not self.running else text)
         self.prompt.update_state(text,self.running)
+        self.progress_tick()
+        self.signal_mark.mode=("loading" if stage else "live" if self.running else
+                               "error" if self.trouble else "ready" if self.audio.ready else "idle")
+        self.signal_mark.update()
         busy=self.running or self.waiting
         self.editor.setReadOnly(busy)
         if not self.running:self.locate_sentence()
-        self.release.setEnabled(self.audio.ready and not busy)
+        self.release.setVisible(not busy and not stage)
+        self.release.setText("释放显存" if self.audio.ready else "重试" if self.trouble else
+                             "继续下载" if text=="下载已暂停" else "加载模型")
+        self.release.setToolTip("卸载本地识别模型，下次开始时重新加载" if self.audio.ready else
+                                "提前准备语音识别，保持麦克风关闭")
         self.progress_text.setText(f"第 {self.prompt.index+1} / {len(self.script)} 句" if self.script else "")
+        self.restart.setEnabled(bool(self.script) and (self.prompt.index>0 or self.location[1]>0))
+        self.from_here.setEnabled(bool(self.script))
         for w in (self.device,self.lang):w.setEnabled(not busy)
-        self.start_btn.setIcon(icon("pause" if busy else "play","#FFFFFF",17))
-        self.start_btn.setText(" 暂停跟稿" if self.running else " 取消启动" if self.waiting else
-                               " 继续跟稿" if self.location!=(0,0) else " 开始跟稿")
+        self.start_btn.setIcon(icon("close" if self.waiting else "pause" if self.running else "play","#FFFFFF",17))
+        caption=("暂停跟稿" if self.running else "取消自动开始" if self.waiting else
+                 "就绪后跟稿" if stage else "继续跟稿" if self.location!=(0,0) else "开始跟稿")
+        self.start_btn.setText(" "+caption)
+        self.start_btn.setToolTip((caption+" · Ctrl+Enter") if self.script else "先输入或导入一篇文稿")
 
     def toggle(self):
         if self.running or self.waiting:self.stop()
@@ -621,9 +748,12 @@ class Panel(QWidget,Appearance):
         if not self.prompt.rows:return
         self.set_prompt_visible(True)
         if not self.audio.ready:
+            self.preheat_pending=False
             self.waiting=True
             self.pending_preview=preview
-            self.set_status("正在预热模型")
+            self.activity.queued=True
+            self.activity.refresh()
+            self.set_status("准备开始")
             self.audio.launch()
             return
         self.waiting=False
@@ -631,29 +761,45 @@ class Panel(QWidget,Appearance):
         self.pending_preview=None
         self.persist()
         self.save_doc()
-        self.set_status("正在连接")
+        self.trouble=False
+        self.activity.show_step("aligning")
+        self.set_status("准备当前文稿")
         row=self.prompt.rows[self.prompt.index]
         self.audio.play(self.script,(row.line,row.start),self.lang.currentData(),self.device.currentData(),preview)
 
     def stop(self):
         self.waiting=self.running=False
         self.pending_preview=None
+        self.activity.queued=False
+        if self.audio.ready:self.activity.finish()
+        else:self.activity.refresh()
         self.audio.pause()
-        self.save_doc()
-        self.set_status("已暂停" if self.audio.ready else "正在预热模型")
+        if self.save_doc():self.list_docs()
+        self.set_status("已暂停" if self.audio.ready else "模型未加载")
         if not self.isVisible():self.open_panel()
 
     def event_message(self,event):
         kind=event["kind"]
+        if kind in ("loading","aligning","connecting"):
+            self.trouble=False
+            stage=event.get("stage",kind)
+            self.activity.queued=self.waiting
+            changed=self.activity.stage!=stage
+            self.activity.show_step(stage,event.get("done",0),event.get("total",0))
+            if changed:self.set_status(STAGES[stage])
+            return
         if kind=="cancelled":
+            self.activity.finish()
             self.waiting=False
             self.pending_preview=None
             self.set_status("模型未启动")
             return
         if kind=="ready":
+            self.activity.finish()
             if self.waiting:self.begin(self.pending_preview)
             else:self.set_status("本地模型就绪")
         elif kind=="started":
+            self.activity.finish()
             self.set_status("正在聆听")
             self.locate_sentence()
         elif kind=="eof":self.stop()
@@ -688,9 +834,17 @@ class Panel(QWidget,Appearance):
     def failure(self,reason):
         self.waiting=self.running=False
         self.pending_preview=None
+        self.activity.finish()
+        self.trouble=True
         self.set_status("启动失败" if not self.audio.ready else "已暂停")
         self.open_panel()
-        self.error_dialog=QMessageBox(QMessageBox.Icon.Warning,"CueTrack",reason,parent=self)
+        self.error_dialog=QMessageBox(QMessageBox.Icon.Warning,"CueTrack","识别暂时不可用" if not self.audio.ready else "跟稿已暂停",parent=self)
+        self.error_dialog.setTextFormat(Qt.TextFormat.PlainText)
+        self.error_dialog.setInformativeText(reason)
+        self.error_dialog.addButton("返回文稿",QMessageBox.ButtonRole.RejectRole)
+        if not self.audio.ready:
+            retry=self.error_dialog.addButton("重新加载",QMessageBox.ButtonRole.AcceptRole)
+            retry.clicked.connect(lambda:QTimer.singleShot(0,self.engine_action))
         self.error_dialog.open()
 
     def open_panel(self):
@@ -714,6 +868,8 @@ class Panel(QWidget,Appearance):
         if self.exiting:return
         if not self.save_doc() and QMessageBox.question(self,"文稿未保存","保存失败。仍要退出吗？",defaultButton=QMessageBox.StandardButton.No)==QMessageBox.StandardButton.No:return
         self.exiting=True
+        self.preheat_pending=False
+        self.activity.finish()
         self.library.close()
         self.persist()
         self.prompt.hide()

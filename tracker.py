@@ -6,7 +6,6 @@ from functools import lru_cache
 import re
 import unicodedata
 
-from pypinyin import lazy_pinyin
 from rapidfuzz.distance import Levenshtein
 
 DIGITS = str.maketrans("0123456789", "零一二三四五六七八九")
@@ -23,6 +22,7 @@ def units(text):
 
 @lru_cache(8192)
 def sound(token):
+    from pypinyin import lazy_pinyin
     return lazy_pinyin(token)[0] if len(token) == 1 else token
 
 

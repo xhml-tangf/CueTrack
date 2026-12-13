@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Entry point for the self-contained Windows ZIP."""
 from pathlib import Path
-import json
 import os
 import sys
 import ctypes
-from PySide6.QtCore import QProcess, Qt, QTimer, QTranslator
-from PySide6.QtWidgets import QMessageBox, QProgressDialog
-from model_store import DATA, TOTAL
+from PySide6.QtCore import QTranslator
+from PySide6.QtWidgets import QMessageBox
+from model_store import DATA
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = str(ROOT / "python.exe")
@@ -16,7 +15,6 @@ PYTHON = str(ROOT / "python.exe")
 class Runtime:
     engine = ROOT / "engine"
     prefs = DATA / "window.json"
-    checked = False
 
     def translate(self, app):
         self.translation = QTranslator(app)
@@ -27,8 +25,6 @@ class Runtime:
         return [PYTHON, "-B", "-X", "utf8", "-u", str(ROOT / "app/native.py")]
 
     def prepare(self, parent):
-        if self.checked:
-            return True
         accepted = DATA / "accepted-r2-86ff0251"
         if not accepted.exists():
             box = QMessageBox(parent)
@@ -46,41 +42,7 @@ class Runtime:
             if box.clickedButton() != yes:
                 return False
             accepted.touch()
-        while True:
-            dlg = QProgressDialog("正在检查本地模型…", "取消", 0, 1000, parent)
-            dlg.setWindowTitle("CueTrack · 语音模型")
-            dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
-            dlg.setMinimumWidth(425)
-            dlg.setMinimumDuration(0)
-            dlg.setAutoClose(False)
-            dlg.setAutoReset(False)
-            dlg.setValue(0)
-            task = QProcess(dlg)
-            def update():
-                while task.canReadLine():
-                    stage, done = json.loads(bytes(task.readLine()))
-                    dlg.setLabelText(f"{stage}    {done/1e9:.2f} / {TOTAL/1e9:.2f} GB")
-                    dlg.setValue(done * 1000 // TOTAL)
-            task.readyReadStandardOutput.connect(update)
-            task.finished.connect(lambda code, status: dlg.done(1))
-            task.errorOccurred.connect(lambda _: dlg.done(1))
-            QTimer.singleShot(0, lambda: task.start(PYTHON, ["-B", "-X", "utf8", "-u", str(ROOT / "app/model_store.py")]))
-            result = dlg.exec()
-            if task.state() != QProcess.ProcessState.NotRunning:
-                task.kill()
-                task.waitForFinished(3000)
-            reason = bytes(task.readAllStandardError()).decode("utf8", "replace").strip()
-            ok = (task.error() != QProcess.ProcessError.FailedToStart and
-                  task.exitStatus() == QProcess.ExitStatus.NormalExit and task.exitCode() == 0)
-            dlg.deleteLater()
-            if not result:
-                return False
-            if ok:
-                self.checked = True
-                return True
-            if QMessageBox.warning(parent, "模型准备失败", (reason or "请完整解压下载的文件。") +
-                                   "\n已下载的完整分块会保留。", QMessageBox.Retry | QMessageBox.Cancel) != QMessageBox.Retry:
-                return False
+        return True
 
 
 if __name__ == "__main__":

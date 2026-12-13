@@ -7,18 +7,28 @@ import re
 from types import SimpleNamespace
 
 import numpy as np
-from model_store import FILES, MODELS
+from model_store import FILES, MODELS, TOTAL, prepare
 
 
 class Native:
-    def __init__(self, directory=MODELS, gpu=True):
+    def __init__(self, report, directory=MODELS, gpu=True):
         self.dll_dir = os.add_dll_directory(str(Path.cwd()))
         lib = self.lib = c.CDLL(str(Path.cwd() / "cue.dll"))
-        lib.cue_init.argtypes = [c.c_char_p, c.c_char_p, c.c_int]
+        callback = c.CFUNCTYPE(c.c_bool, c.c_float, c.c_void_p)
+        lib.cue_init_progress.argtypes = [c.c_char_p, c.c_char_p, c.c_int, callback]
         lib.cue_marker.restype = c.c_char_p
         lib.cue_transcribe.argtypes = [c.c_void_p, c.c_int, c.c_char_p, c.c_int, c.c_void_p, c.c_int]
         audio, weights = (str(directory / item[0]).encode() for item in FILES)
-        code = lib.cue_init(weights, audio, gpu)
+        self.last = None
+        @callback
+        def progress(value, encoder):
+            step = ("encoder" if encoder else "weights", int(value*100))
+            if self.last != step:
+                report(*step, 100)
+                self.last = step
+            return True
+        self.progress = progress
+        code = lib.cue_init_progress(weights, audio, gpu, progress)
         if code == -1:
             raise RuntimeError("未检测到可用的 Vulkan 显卡，请更新显卡驱动。仍可使用文稿库和滚轮手动翻句。")
         if code:
@@ -26,11 +36,13 @@ class Native:
         self.model = SimpleNamespace(max_new_tokens=4)
         self.marker = lib.cue_marker().decode()
 
-    def warmup(self):
+    def warmup(self, report):
         # Compile Vulkan kernels for representative audio lengths before capture.
-        for seconds in (.48, 1.12, 2.72, 4.32, 8, 16, 30, 44):
+        lengths = (.48, 1.12, 2.72, 4.32, 8, 16, 30, 44)
+        for i, seconds in enumerate(lengths):
             state = self.init_streaming_state(context="", language="Chinese", unfixed_token_num=0)
             self.streaming_transcribe(np.zeros(round(seconds * 16000), np.float32), state)
+            report("warmup", i+1, len(lengths))
 
     def init_streaming_state(self, *, context, language, unfixed_token_num, **kwargs):
         if unfixed_token_num:
@@ -56,4 +68,13 @@ class Native:
 if __name__ == "__main__":
     import sys
     from overlay_engine import main
-    main(lambda: Native(gpu="--cpu" not in sys.argv))
+    def load(report):
+        def on_file(stage, done):
+            if stage == "下载语音模型":
+                report("download", done, TOTAL)
+            elif stage != "模型已就绪":
+                report("verify")
+        prepare(on_file)
+        report("weights")
+        return Native(report, gpu="--cpu" not in sys.argv)
+    main(load)

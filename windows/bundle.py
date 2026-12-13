@@ -10,8 +10,8 @@ import zipfile
 
 BUILD = Path("build/win")
 SITE = Path(sys.prefix) / "Lib/site-packages"
-NAME = "CueTrack-1.0.0-Windows-x64"
-APP = """cue_appearance cue_art cue_library cuetrack_ui overlay_audio overlay_engine overlay_rows
+NAME = "CueTrack-1.1.0-Windows-x64"
+APP = """cue_appearance cue_art cue_library cue_feedback cuetrack_ui overlay_audio overlay_engine overlay_rows
 overlay_window recovery script_tracker spoken_forms spoken_tracker stream_r2 tracker""".split()
 
 
@@ -75,8 +75,8 @@ def assemble(root):
 
 
 if __name__ == "__main__":
-    out = Path("dist")
-    out.mkdir(exist_ok=True)
+    out = Path("dist/v1.1.0")
+    out.mkdir(exist_ok=True, parents=True)
     archive = out/(NAME+".zip")
     with tempfile.TemporaryDirectory(dir="build") as temp:
         root = Path(temp)/"CueTrack"

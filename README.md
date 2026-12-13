@@ -6,7 +6,7 @@
 
 ## 下载 Windows 免安装版
 
-**[下载 CueTrack 1.0.0 · Windows x64](https://github.com/xhml-tangf/CueTrack/releases/download/v1.0.0/CueTrack-1.0.0-Windows-x64.zip)** · [发布说明和 SHA-256](https://github.com/xhml-tangf/CueTrack/releases/tag/v1.0.0)
+**[下载 CueTrack 1.1.0 · Windows x64](https://github.com/xhml-tangf/CueTrack/releases/download/v1.1.0/CueTrack-1.1.0-Windows-x64.zip)** · [发布说明和 SHA-256](https://github.com/xhml-tangf/CueTrack/releases/tag/v1.1.0)
 
 完整解压后双击 **CueTrack.exe**，保留旁边的 `runtime` 文件夹。首次阅读并同意[有道模型许可](https://github.com/netease-youdao/Confucius4-R2T2/blob/62757213befa282e7fbfe1bfde3c29577781527c/MODEL_LICENSE_zh)后，程序会从 Hugging Face 自动下载约 2.18 GB 的 Q8 权重，支持分块续传和 SHA-256 校验。建议系统盘预留 5 GB。等到「本地模型就绪」即可使用，之后可以离线启动。
 
@@ -15,6 +15,10 @@
 ![CueTrack 文稿库与排版设置](docs/desktop.png)
 
 ## 使用方式
+
+模型准备期间，控制台和提词窗会显示当前步骤和进度。可以先编辑文稿，也可以点「就绪后跟稿」让它准备好后自动开始。点「取消自动开始」仍会在后台加载，点「停止加载」则停止本轮准备。
+
+![两个窗口中的启动进度](docs/loading.png)
 
 1. 新建文稿或导入 TXT、Markdown 纯文本文件。内容和阅读进度自动保存在本机。
 2. 选择输入设备和识别语言，点击「开始跟稿」。文稿库和置顶提词窗可以同时显示。麦克风只在开始跟稿后打开。

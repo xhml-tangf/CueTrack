@@ -61,7 +61,10 @@ def main(native=None):
         os.dup2(dev.fileno(),2)
     def send(kind,**kwargs):
         print(json.dumps(dict(kind=kind,**kwargs)),file=out,flush=True)
+    def report(stage,done=0,total=0):
+        send("loading",stage=stage,done=done,total=total)
     try:
+        report("engine")
         import numpy as np
         from stream_r2 import R2
         from script_tracker import dictionary
@@ -74,11 +77,19 @@ def main(native=None):
         with mode:
             if native is None:
                 from stream_suite import Trial
+                report("weights")
                 model=R2(0,5120)
-                model(Trial(["warmup"],np.zeros(32000,np.float32),True),"zh")
+                class Warmup(Trial):
+                    def emit(self,text):
+                        super().emit(text)
+                        report("warmup",round(self.clock*16000),len(self.samples))
+                report("warmup")
+                model(Warmup(["warmup"],np.zeros(32000,np.float32),True),"zh")
             else:
-                model=R2(0,5120,backend=native())
-                model.model.warmup()
+                model=R2(0,5120,backend=native(report))
+                report("warmup")
+                model.model.warmup(report)
+            report("dictionary")
             dictionary()
             send("ready")
             cmd=None
@@ -91,6 +102,7 @@ def main(native=None):
                 if cmd["cmd"]=="quit":break
                 if cmd["cmd"]=="start":
                     try:
+                        send("aligning",gen=cmd["gen"])
                         feed=Feed(cmd,send)
                         send("started",gen=feed.gen)
                         model(feed,cmd["lang"],guard=True)

@@ -138,6 +138,32 @@ def main():
     assert win.isVisible()
     win.recenter()
     if quick:
+        # Both windows reflect the same measured stage. Cancelling auto-start
+        # leaves the warmup running, while stopping preparation cancels both.
+        from unittest.mock import patch
+        with patch.object(win.audio,"launch"):
+            win.event_message(dict(kind="loading",stage="warmup",done=5,total=8))
+            assert win.activity.isVisible() and "62%" in bar.status.text()
+            assert not win.editor.isReadOnly() and win.activity.clock.isActive()
+            win.start_btn.click()
+            assert win.waiting and not win.running and win.editor.isReadOnly()
+            assert "取消" in win.start_btn.text() and win.audio.stream is None
+            bar.play.click()
+            assert not win.waiting and win.activity.isVisible() and not win.editor.isReadOnly()
+            win.start_btn.click()
+            win.activity.cancel.click()
+            assert not win.waiting and not win.activity.isVisible() and not win.activity.clock.isActive()
+            win.event_message(dict(kind="loading",stage="download",done=200000000,total=1000000000))
+            assert "20%" in bar.status.text() and "GB" in win.activity.elapsed.text()
+            win.activity.cancel.click()
+            assert "继续下载" in win.release.text()
+        key=win.key
+        win.archive_doc()
+        assert win.undo_btn.isVisible()
+        win.undo_btn.click()
+        assert win.key==key and not win.library.get(key)["archived"]
+        win.notice.hide()
+        print("loading, cancellation, progress and archive undo passed")
         # Test rapid updates and a style reflow without starting an audio device.
         win.running=True
         def progress(line,offset):

@@ -8,12 +8,15 @@ static struct llama_model *model;
 static struct llama_context *ctx;
 static mtmd_context *projector;
 
-__declspec(dllexport) int cue_init(const char *weights, const char *audio, int gpu) {
+__declspec(dllexport) int cue_init_progress(const char *weights, const char *audio, int gpu,
+                                           llama_progress_callback progress) {
     ggml_backend_load_all_from_path(".");
     llama_backend_init();
     if (gpu && !llama_supports_gpu_offload()) return -1;
     struct llama_model_params m = llama_model_default_params();
     m.n_gpu_layers = gpu ? 999 : 0;
+    m.progress_callback = progress;
+    m.progress_callback_user_data = NULL;
     model = llama_model_load_from_file(weights, m);
     if (!model) return -2;
     struct llama_context_params c = llama_context_default_params();
@@ -28,6 +31,8 @@ __declspec(dllexport) int cue_init(const char *weights, const char *audio, int g
     a.use_gpu = gpu;
     a.n_threads = 4;
     a.warmup = false;
+    a.progress_callback = progress;
+    a.progress_callback_user_data = (void *)1;
     projector = mtmd_init_from_file(audio, model, a);
     if (!projector || !mtmd_support_audio(projector)) return -4;
     return 0;

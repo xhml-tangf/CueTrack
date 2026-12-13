@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Focus-free always-on-top window. Only the backdrop is translucent."""
 from dataclasses import dataclass
+from time import monotonic
+from cue_feedback import draw_track
 from PySide6.QtCore import Qt,QRectF,QPointF,QTimer,QSignalBlocker,QVariantAnimation,QEasingCurve
 from PySide6.QtGui import QPainter,QColor,QPainterPath,QTextLayout,QTextOption,QPen
 from PySide6.QtWidgets import QWidget,QHBoxLayout,QApplication
@@ -143,7 +145,7 @@ class Prompter(QWidget):
     def setGeometryForState(self,width=None):
         g=self.screen_target().geometry()
         width=width or self.width()
-        controls=self.hover or not self.owner.running
+        controls=self.hover or not self.owner.running or bool(self.owner.activity.stage)
         h=self.text_h+(47 if controls else 0)
         x=max(g.left(),min(g.right()+1-width,g.left()+(g.width()-width)//2+self.owner.prefs["dx"]))
         y=g.top()+max(0,self.owner.prefs["dy"])
@@ -163,9 +165,13 @@ class Prompter(QWidget):
 
     def update_state(self,text,active):
         self.status.setText(text)
-        self.play.setIcon(icon("pause" if active else "play",INK,16))
-        self.play.setToolTip("暂停跟稿" if active else "开始或继续跟稿")
-        self.dot=QColor("#DAD5CC" if active or self.owner.audio.ready else "#F1BD74")
+        waiting=self.owner.waiting
+        self.play.setIcon(icon("close" if waiting else "pause" if active else "play",INK,16))
+        tip=("取消自动开始" if waiting else "暂停跟稿" if active else
+             "就绪后自动跟稿" if self.owner.activity.stage else "开始或继续跟稿")
+        self.play.setToolTip(tip)
+        self.play.setAccessibleName(tip)
+        self.dot=QColor("#9FD5B7" if active or self.owner.audio.ready else "#F1BD74")
         self.setGeometryForState()
 
     def set_level(self,level):
@@ -325,7 +331,11 @@ class Prompter(QWidget):
             p.setClipRect(0,self.text_h,self.width(),48)
             p.fillPath(path,QColor(24,23,21,200))
             p.restore()
-            p.fillRect(16,self.text_h,self.width()-32,1,QColor(255,255,255,36))
+            loading=self.owner.activity
+            if loading.stage:
+                draw_track(p,QRectF(16,self.text_h,self.width()-32,2),loading.fraction,monotonic(),True)
+            else:
+                p.fillRect(16,self.text_h,self.width()-32,1,QColor(255,255,255,36))
             p.setBrush(self.dot)
             p.drawEllipse(QPointF(18,self.text_h+22),3.5,3.5)
         if self.owner.running:

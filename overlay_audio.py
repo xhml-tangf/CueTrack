@@ -33,6 +33,7 @@ class LocalAudio(QObject):
         super().__init__(parent)
         self.proc=None
         self.runtime=None
+        self.retiring=set()
         self.ready=False
         self.playing=False
         self.gen=0
@@ -40,15 +41,20 @@ class LocalAudio(QObject):
         self.timer=QTimer(self,interval=16)
         self.timer.timeout.connect(self.pump)
         self.timeout=QTimer(self,interval=120000,singleShot=True)
-        self.timeout.timeout.connect(lambda:self.failed("模型启动超时，请检查显卡驱动和可用内存。"))
+        self.timeout.timeout.connect(self.timed_out)
+        self.stage=""
         self.preview=None
         self.err=""
         self.buf=b""
 
     def launch(self):
         if self.proc:return
-        if self.runtime and not self.runtime.prepare(self.parent()):
-            self.message.emit(dict(kind="cancelled"))
+        try:
+            if self.runtime and not self.runtime.prepare(self.parent()):
+                self.message.emit(dict(kind="cancelled"))
+                return
+        except OSError as exc:
+            self.error.emit("无法准备模型文件。"+str(exc))
             return
         self.err=""
         self.buf=b""
@@ -64,8 +70,17 @@ class LocalAudio(QObject):
         else:
             cmd=["bash","-lc","source stream_env.sh r2 && exec python -u overlay_engine.py"]
             if os.name=="nt":cmd.insert(0,"wsl.exe")
+        self.loading(dict(kind="loading",stage="start"))
         p.start(cmd[0],cmd[1:])
-        self.timeout.start()
+
+    def loading(self,event):
+        self.stage=event["stage"]
+        self.timeout.start(360000 if self.stage=="download" else 120000)
+        self.message.emit(event)
+
+    def timed_out(self):
+        self.failed("模型下载超时。请检查网络后重试，已下载的完整分块会保留。" if self.stage=="download"
+                    else "模型启动超时，请检查显卡驱动和可用内存。")
 
     def process_error(self,status):
         if status==QProcess.ProcessError.FailedToStart and self.sender() is self.proc:
@@ -82,7 +97,7 @@ class LocalAudio(QObject):
     def receive(self):
         if self.sender() is not self.proc:return
         self.buf+=bytes(self.proc.readAllStandardOutput())
-        while b"\n" in self.buf:
+        while self.proc is not None and b"\n" in self.buf:
             line,self.buf=self.buf.split(b"\n",1)
             try:event=json.loads(line)
             except ValueError:continue
@@ -90,20 +105,29 @@ class LocalAudio(QObject):
             if k=="error":
                 self.failed("引擎错误："+event["detail"])
                 return
-            if k=="ready":
+            if k=="loading":
+                self.loading(event)
+            elif k=="ready":
                 self.timeout.stop()
                 self.ready=True
                 self.message.emit(event)
             elif self.playing and event.get("gen")==self.gen:
                 if k=="started":
-                    try:self.open_input()
-                    except Exception as exc:
-                        self.pause()
-                        self.error.emit("无法打开麦克风，请更换输入设备。\n"+str(exc))
-                        continue
+                    self.message.emit(dict(kind="connecting"))
+                    QTimer.singleShot(25,self,lambda e=event:self.connected(e))
+                    continue
                 elif k=="progress":
                     self.acked=event["audio"]
                 self.message.emit(event)
+
+    def connected(self,event):
+        if not self.playing or self.gen!=event["gen"]:return
+        try:self.open_input()
+        except Exception as exc:
+            self.pause()
+            self.error.emit("无法打开麦克风，请更换输入设备。\n"+str(exc))
+            return
+        self.message.emit(event)
 
     def send(self,cmd,**kwargs):
         if self.proc:
@@ -171,19 +195,30 @@ class LocalAudio(QObject):
         self.level.emit(0.)
 
     def failed(self,reason):
-        self.shutdown()
+        self.shutdown(wait=False)
         self.error.emit(reason)
 
-    def shutdown(self):
+    def shutdown(self,wait=True):
         self.timeout.stop()
         self.pause()
         p,self.proc=self.proc,None
+        was_ready=self.ready
         self.ready=False
         if p:
-            if p.state()==QProcess.ProcessState.Running:
-                p.write(b'{"cmd":"quit"}\n')
+            if p.state()!=QProcess.ProcessState.NotRunning:
+                self.retiring.add(p)
+                def retired(*args):
+                    self.retiring.discard(p)
+                    p.deleteLater()
+                p.finished.connect(retired)
                 p.closeWriteChannel()
-                if not p.waitForFinished(1600):
+                if was_ready:
+                    QTimer.singleShot(1600,p,p.kill)
+                else:
                     p.kill()
-                    p.waitForFinished(1000)
-            p.deleteLater()
+            else:p.deleteLater()
+        if wait:
+            for child in list(self.retiring):
+                if not child.waitForFinished(1600):
+                    child.kill()
+                    child.waitForFinished(1000)
