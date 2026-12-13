@@ -2,9 +2,9 @@
 
 CueTrack 的 AGPL-3.0-only 授权适用于项目原创部分。第三方组件由各自权利人授权。仓库不随附第三方模型、原生库、字体或测试录音。
 
-## Windows 免安装包 1.1.0
+## Windows 免安装包 1.2.0
 
-- [CueTrack 完整对应源码和构建脚本](https://github.com/xhml-tangf/CueTrack/tree/v1.1.0) · [源码 ZIP](https://github.com/xhml-tangf/CueTrack/archive/refs/tags/v1.1.0.zip)。本包包含应用的 Python 源文件。已发布的 v1.1.0 在 `windows` 目录提供启动器、原生接口源码和打包脚本。主分支整理后分别位于 `native/windows` 和 `packaging/windows`。
+- [CueTrack 完整对应源码和构建脚本](https://github.com/xhml-tangf/CueTrack/tree/v1.2.0) · [源码 ZIP](https://github.com/xhml-tangf/CueTrack/archive/refs/tags/v1.2.0.zip)。本包包含应用的 Python 源文件。启动器和原生识别接口的源码位于 `native/windows`，构建脚本位于 `packaging/windows`。
 - Python Software Foundation 提供 [CPython 3.12.10 嵌入版](https://www.python.org/downloads/release/python-31210/)，声明见 `runtime/LICENSE.txt`。运行库来自官方 Windows 嵌入版和 PySide6 wheel，Microsoft Visual C++ 运行库归 Microsoft Corporation 所有。
 - Qt、PySide6 和 Shiboken 6.9.3 © The Qt Company Ltd. 及贡献者。以 LGPL 第 3 版动态链接，许可正文及其包含的 GPL 第 3 版见 `licenses/LGPL-3.0.txt`。[Qt 6.9.3 对应源码及第三方声明](https://download.qt.io/archive/qt/6.9/6.9.3/submodules/)（qtbase、qtsvg、qttranslations）及 [PySide6 和 Shiboken 6.9.3 源码](https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.9.3)。退出程序后可在 `runtime` 下替换相应动态库和插件，允许为调试所作修改而进行逆向工程。
 - [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) 提供 ggml、llama、mtmd、Vulkan 后端和 LLVM OpenMP。[对应源码](https://github.com/ggml-org/llama.cpp/tree/b13171)及 MIT、LLVM OpenMP 许可见上游和 `licenses`。本包直接使用 GGUF 和原生 API，未随附有道推理代码或权重。首次下载前显示上游模型协议，原文保存在 `licenses/MODEL_LICENSE` 及 `licenses/MODEL_LICENSE_zh`。

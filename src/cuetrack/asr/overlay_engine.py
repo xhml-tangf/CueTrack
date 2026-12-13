@@ -19,7 +19,9 @@ class Feed:
 
     def __init__(self,cmd,send):
         from cuetrack.alignment.spoken_tracker import SpokenTracker
+        from cuetrack.asr.reentry import SpeechWindow
         self.tracker=SpokenTracker(cmd["script"])
+        self.window=SpeechWindow()
         self.send=send
         self.gen=cmd["gen"]
         line,word=cmd["start"]
@@ -31,6 +33,11 @@ class Feed:
         self.buffer=bytearray()
         self.resets=[]
         self.start=perf_counter()
+
+    def rollover(self):
+        self.tracker.rollover()
+        self.window.checkpoint=None
+        self.window.waiting=None
 
     def read(self,a,b):
         import numpy as np
@@ -45,10 +52,17 @@ class Feed:
         buf=bytes(self.buffer[:size])
         del self.buffer[:size]
         self.audio=b/16000
-        return np.frombuffer(buf,dtype="<f4").copy()
+        block=np.frombuffer(buf,dtype="<f4").copy()
+        self.window.push(block,self.tracker)
+        return block
 
     def emit(self,text):
-        p=self.tracker.feed(text,perf_counter()-self.start)
+        now=perf_counter()-self.start
+        p=self.tracker.feed(text,now)
+        if self.resets:
+            self.window.checkpoint=None
+        elif p.status=="hold" and now-self.audio<.48:
+            p=self.window.check(self.tracker,self.decoder,now) or p
         self.send("progress",gen=self.gen,line=p.line,offset=p.offset,prompt=p.prompt_line,
                   advanced=bool(p.advanced),status=p.status,audio=self.audio,restarted=bool(self.resets))
         self.resets.clear()
@@ -104,6 +118,7 @@ def main(native=None):
                     try:
                         send("aligning",gen=cmd["gen"])
                         feed=Feed(cmd,send)
+                        feed.decoder=model
                         send("started",gen=feed.gen)
                         model(feed,cmd["lang"],guard=True)
                     except Replaced as swap:

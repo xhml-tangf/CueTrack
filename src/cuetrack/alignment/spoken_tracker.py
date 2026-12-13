@@ -24,7 +24,8 @@ class SpokenTracker(RecoveryTracker):
         if self._fresh and heard and heard==self._current and nxt<len(self.tokens):
             token=self.tokens[nxt]
             if token==heard[-1] and (token in self.forms.terms or
-                    (self.forms.numeric_ends.get(nxt)==(token,) and not self._extra_digit(heard,nxt,1))):
+                    (self.forms.numeric_ends.get(nxt)==(token,) and not self._extra_digit(heard,nxt,1)
+                     and self._date_matches(heard,nxt))):
                 self._reason="next_spoken_term"
                 return nxt,False,1
         result=super()._locate(heard,lost)
@@ -35,10 +36,15 @@ class SpokenTracker(RecoveryTracker):
         token=self.tokens[end]
         if token in self.forms.terms and heard[-1]!=token:return None
         digits=self.forms.numeric_ends.get(end)
+        if not self._date_matches(heard,end):return None
         if digits and self._extra_digit(heard,end,len(digits)):return None
         if digits and heard[-len(digits):]!=digits:
             if len(digits)<=len(heard) or self.cursor!=end-1 or heard[-1]!=token:return None
         return result
+
+    def _date_matches(self,heard,end):
+        date=self.forms.date_ends.get(end)
+        return not date or heard[-len(date):]==date
 
     def _extra_digit(self,heard,end,length):
         # Do not count the end of 4123 as the standalone number 123.

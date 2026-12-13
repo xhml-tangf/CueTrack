@@ -16,6 +16,20 @@ class R2:
                                                 model_gguf_name=f"Confucius4-R2T2-{weights}.gguf",
                                                 mmproj_gguf_name="mmproj-Confucius4-R2T2-Q8_0.gguf",
                                                 n_threads=4,use_gpu=True,n_gpu_layers=-1,max_new_tokens=4)
+    def check_audio(self, samples, language, context):
+        """Independent short decode. Leave the live text and token budget intact."""
+        state = self.model.init_streaming_state(
+            context=context, language=language, unfixed_chunk_num=0,
+            unfixed_token_num=0, chunk_size_sec=.16)
+        state.chunk_size_samples = len(samples)
+        state.chunk_size_sec = len(samples) / 16000
+        budget = self.model.model.max_new_tokens
+        try:
+            self.model.model.max_new_tokens = 10
+            return self.model.streaming_transcribe(samples, state)[1]
+        finally:
+            self.model.model.max_new_tokens = budget
+
     def __call__(self,t,lang,guard=False, *, pause_aware=True,context=""):
         def reset():
             return self.model.init_streaming_state(context=context,language="English" if lang=="en" else "Chinese",
@@ -31,6 +45,7 @@ class R2:
         session_start=0
         while live or begin<len(t.samples):
             if live and begin-session_start>=45*16000:
+                t.rollover()
                 session_start=begin
                 state=reset()
                 silent_steps=0

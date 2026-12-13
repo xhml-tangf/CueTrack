@@ -1,4 +1,4 @@
-# CueTrack 1.1.0 · Windows x64
+# CueTrack 1.2.0 · Windows x64
 
 1. 将 ZIP 全部解压到本地文件夹，保留 runtime 目录。双击 CueTrack.exe。
 2. 阅读并同意网易有道模型使用许可后，程序从 Hugging Face 下载约 2.18 GB 的 Confucius4-R2T2 Q8 权重。请在系统盘预留 5 GB。中断后再次启动可续传。

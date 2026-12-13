@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Script-bound spoken variants. Keep the original document and its offsets intact."""
 from functools import lru_cache
+from itertools import product
 import re
 import unicodedata
 from cuetrack.alignment.tracker import units, DIGITS
@@ -11,7 +12,21 @@ TENS="zero ten twenty thirty forty fifty sixty seventy eighty ninety".split()
 GROUPS=["","thousand","million","billion","trillion","quadrillion"]
 ZH="零一二三四五六七八九"
 AMOUNT=re.compile(r"(?<![0-9])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?%?")
-ACRONYM=re.compile(r"(?<![a-zA-Z])[A-Z]{2,10}(?![a-zA-Z])")
+ACRONYM=re.compile(r"(?<![a-zA-Z])([A-Z]{2,10})(?:['’][sS])?(?![a-zA-Z])")
+MONTHS="january february march april may june july august september october november december".split()
+MONTH_NAMES={name:name for name in MONTHS}
+MONTH_NAMES.update({name[:3]:name for name in MONTHS})
+MONTH_NAMES["sept"]="september"
+DAY=re.compile(r"(?<![a-z])([a-z]+)\.?\s+(0?[1-9]|[12]\d|3[01])(st|nd|rd|th)?\b",re.I)
+ORDINALS=("zero first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+          "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth "
+          "nineteenth twentieth").split()
+
+
+def ordinal(day):
+    if day<=20:return ORDINALS[day]
+    if day==30:return "thirtieth"
+    return TENS[day//10]+" "+ORDINALS[day%10]
 
 
 def en_integer(n, use_and=False):
@@ -72,6 +87,8 @@ def readings(digits):
 
 def number_variants(text):
     integral,_,fraction=text.rstrip("%").replace(",","").partition(".")
+    if re.fullmatch(r"[12]\d{3}",text):
+        yield from year_variants(int(text))
     for core in set(readings(integral)):
         if not fraction:
             yield core
@@ -79,6 +96,34 @@ def number_variants(text):
         for decimal in (fraction.translate(DIGITS)," ".join(ONES[int(d)] for d in fraction)):
             for sep in ("点","point",""):
                 yield " ".join([core,sep,decimal])
+
+
+def year_variants(year):
+    """ASR can switch between words and digits halfway through a year."""
+    # The stream can commit a partial number before the last spoken digit.
+    # Match the entire year, never a single detached digit by itself.
+    parts=[(d,ONES[int(d)]) if d!="0" else ("0","zero","oh") for d in str(year)]
+    for digits in product(*parts):
+        yield " ".join(digits)
+    century,tail=divmod(year,100)
+    if not tail:
+        yield en_integer(century)+" hundred"
+        return
+    endings={str(tail),en_integer(tail)}
+    if tail>=20 and tail%10:
+        endings.add(f"{tail-tail%10} {ONES[tail%10]}")
+        endings.add(f"{TENS[tail//10]} {tail%10}")
+    for end in endings:
+        for head in (str(century),en_integer(century)):
+            if tail<10:
+                for zero in ("oh","zero","0"):
+                    yield f"{head} {zero} {end}"
+            else:
+                yield f"{head} {end}"
+        for head in (str(year-tail),en_integer(year-tail)):
+            yield f"{head} and {end}"
+            if not (head.isdigit() and end.isdigit()):
+                yield f"{head} {end}"
 
 
 # Only used to complete an entire abbreviation present in the current script.
@@ -106,6 +151,8 @@ class Forms:
         self.prefixes=set()
         self.trie={}
         self.numeric_ends={}
+        self.date_ends={}
+        self.year_splits={}
         self.suffixes=set()
         base=0
         for line in script:
@@ -114,8 +161,14 @@ class Forms:
             ordinary=line.isupper() and len(line.split())>1 and not any("\u3400"<=c<="\u9fff" for c in line)
             if ordinary:
                 from cuetrack.alignment.script_tracker import phones
-            self.terms.update(m[0].lower() for m in ACRONYM.finditer(line)
-                              if not ordinary or not phones(m[0].lower()))
+            self.terms.update(units(m[0])[0] for m in ACRONYM.finditer(line)
+                              if not ordinary or not phones(m[1].lower()))
+            for match in DAY.finditer(line):
+                month=MONTH_NAMES.get(match[1].lower())
+                if month:
+                    self.add_date(month,int(match[2]),units(match[0]))
+                    end=base+len(units(line[:match.end(2)]))-1
+                    self.date_ends[end]=units(match[1]+" "+match[2])
             pos=0
             for m in AMOUNT.finditer(line):
                 base+=len(units(line[pos:m.start()]))
@@ -127,6 +180,8 @@ class Forms:
                 pos=m.end()
                 if len(digits)>32 or key in self.numbers:continue
                 self.numbers[key]=digits
+                if re.fullmatch(r"[12]\d{3}",key):
+                    self.add_year_splits(key)
                 for phrase in set(number_variants(key)):
                     tokens=units(phrase)
                     self.add(tokens,digits)
@@ -135,18 +190,47 @@ class Forms:
                         self.add(tokens+("percent",),digits)
             base+=len(units(line[pos:]))
         self.terms.difference_update("it we us to at on of or is in as by if am be an no my he do up so".split())
+        self.spelled={}
         for term in self.terms:
-            for j in range(1,len(term)+1):self.prefixes.add(term[:j])
+            key=term.replace("'","")
+            self.spelled.setdefault(key,set()).add(term)
+            for j in range(1,len(key)+1):self.prefixes.add(key[:j])
 
         self.next_letters={}
         for prefix in self.prefixes:self.next_letters.setdefault(prefix[:-1],set()).add(prefix[-1])
         self.starts={s[0] for letter in self.next_letters.get("",()) for s in spellings(letter)}
+        if any(key[0]==key[1] for key in self.spelled):
+            self.starts.add("double")
 
     def add(self,src,dst):
         node=self.trie
         for token in src:node=node.setdefault(token,{})
         if node.get(None,dst)==dst:node[None]=dst
         else:node[None]=()
+
+    def add_date(self,month,day,target):
+        # Scope ordinals to the manuscript's month, never substitute a bare
+        # "first" or "second" elsewhere in a speech containing numbers.
+        suffix="th" if 11<=day<=13 else {1:"st",2:"nd",3:"rd"}.get(day%10,"th")
+        for name,full in MONTH_NAMES.items():
+            if full!=month:continue
+            for form in (ordinal(day),str(day)+suffix,str(day),en_integer(day)):
+                spoken=units(form)
+                self.add((name,)+spoken,target)
+                self.add((name,"the")+spoken,target)
+                self.add(("the",)+spoken+("of",name),target)
+
+    def add_year_splits(self,key):
+        # Preserve whitespace here: "2020 6" can mean 2026, but the
+        # continuous five-digit number "20206" must stay intact.
+        century,tail=key[:2],key[2:]
+        if tail=="00":return
+        self.year_splits[century+"00 "+tail]=key
+        if int(tail)>=21 and tail[1]!="0":
+            split=tail[0]+"0 "+tail[1]
+            for prefix in (century,en_integer(int(century)),en_integer(int(century)*100)):
+                self.year_splits[prefix+" "+split]=key
+            self.year_splits[century+split]=key
 
     def letters(self,raw,start):
         # Consume grouped letters (TS PA), isolated names and their common
@@ -158,12 +242,18 @@ class Forms:
             i,prefix=pending.pop()
             if (i,prefix) in seen:continue
             seen.add((i,prefix))
-            if prefix in self.terms and i>start+1:found.add((i,prefix))
+            for term in self.spelled.get(prefix,()):
+                found.add((i,term))
             if i==len(raw):continue
             token=raw[i]
+            if token.endswith("'s"):token=token[:-2]+"s"
             if token.isascii() and prefix+token in self.prefixes:
                 pending.append((i+1,prefix+token))
             for letter in self.next_letters.get(prefix,()):
+                if token=="double" and prefix+letter*2 in self.prefixes:
+                    for form in ((letter,),*spellings(letter)):
+                        if raw[i+1:i+1+len(form)]==form:
+                            pending.append((i+1+len(form),prefix+letter*2))
                 for form in spellings(letter):
                     if raw[i:i+len(form)]==form:
                         pending.append((i+len(form),prefix+letter))
@@ -173,6 +263,11 @@ class Forms:
         if len(options)==1:return end,(options[0],)
 
     def normalize_text(self,text):
+        if self.year_splits:
+            text=re.sub(r"(?<!\w)(?:[12]\d00\s+\d{2}|[12]\d[2-9]0\s+[1-9]|"
+                        r"(?:[12]\d|[a-z]+(?:\s+(?:thousand|hundred))?)\s+[2-9]0\s+[1-9])(?!\d)",
+                        lambda m:self.year_splits.get(" ".join(m[0].lower().split()),m[0]),
+                        text,flags=re.I)
         # R2T2 may emit separate tens and units in e.g. "100 and 20 5".
         # Require an actual word boundary, never reinterpret "100 and 205".
         if self.numbers and "and" in text.lower():

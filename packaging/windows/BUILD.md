@@ -14,4 +14,4 @@ $python = ".\.venv\Scripts\python.exe"
 
 从仓库根目录运行以上命令。原生源码在 [native/windows](../../native/windows)，桌面模块在 [src/cuetrack](../../src/cuetrack)。每步应正常退出。dependencies.py 核对 Python 嵌入版、llama.cpp b13171、头文件和许可文件的 SHA-256。compile.py 使用 Zig 的 Windows C 工具链生成 CueTrack.exe 和 cue.dll。bundle.py 只收集程序需要的文件，输出 ZIP 及 SHA256SUMS.txt 到 dist。模型下载器固定了两份 GGUF 的仓库版本、文件长度和 SHA-256。
 
-验证时将 dist/v1.1.0 下的 ZIP 解压到全新目录，在独立 Windows 用户配置下启动 CueTrack.exe。检查模型许可、取消与续传、离线重启、提词窗和文稿库、麦克风选择与显存释放。程序与识别工作进程通过管道传输声音、模型加载状态和跟稿进度。Windows 原生适配器使用与 WSL 版相同的 320 ms 分块、稳定前缀、纠偏保护和跟稿器，识别后端不同，两者的逐字输出可能略有差异。
+验证时将 dist/v1.2.0 下的 ZIP 解压到全新目录，在独立 Windows 用户配置下启动 CueTrack.exe。检查模型许可、取消与续传、离线重启、提词窗和文稿库、麦克风选择与显存释放。程序与识别工作进程通过管道传输声音、模型加载状态和跟稿进度。Windows 原生适配器使用与 WSL 版相同的 320 ms 分块、稳定前缀、纠偏保护和跟稿器，识别后端不同，两者的逐字输出可能略有差异。

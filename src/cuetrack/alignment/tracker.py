@@ -15,7 +15,7 @@ FILLERS = set("嗯呃啊唔")
 
 @lru_cache(2048)
 def units(text):
-    raw = unicodedata.normalize("NFKC", text).lower().translate(DIGITS)
+    raw = unicodedata.normalize("NFKC", text).lower().replace("’", "'").translate(DIGITS)
     tokens = WORDS.findall(raw)
     return tuple(t for t in tokens if t not in FILLERS)
 
@@ -156,6 +156,9 @@ class Tracker:
                 self.pending = None
                 moved = True
                 lost = False
+        return self._position(moved, lost)
+
+    def _position(self, moved, lost):
         line, offset = self.address[self.cursor] if self.cursor >= 0 else (-1, 0)
         # A display can show the next sentence as soon as the current one ends.
         # Preview never commits progress or changes the search origin.

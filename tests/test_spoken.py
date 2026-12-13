@@ -23,6 +23,88 @@ class SpokenTests(unittest.TestCase):
         self.matched("TSPK",["T S PK","TSPK"])
         self.matched("英文简称是 GPU",["英文简称是 G PU","英文简称是 G P U"])
 
+    def test_possessive_acronym(self):
+        for written in ("AABTC’s", "AABTC's"):
+            self.matched(written, [
+                "A-A-B-T-C-S", "aabtcs", "A A B T C S", "AA BT C's", "AABTC's",
+                "ay ay bee tee see ess", "double A B T C S", "A A B T C ess",
+            ])
+        self.assertEqual(units("Taylor led AABTC’s"), units("Taylor led AABTC's"))
+        self.assertEqual(word_spans("Taylor led AABTC’s")[2], (11, 18))
+
+    def test_partial_and_wrong_possessive(self):
+        for wrong in ("A A B T C", "A A B T B S", "AABTCSB", "A B T C S"):
+            t=SpokenTracker(["Taylor led AABTC’s", "Next sentence"])
+            self.assertEqual(t.feed("Taylor led", .5).offset, 2)
+            self.assertFalse(t.feed("Taylor led "+wrong, 1.7).advanced)
+
+    def test_mixed_years(self):
+        self.matched("between 2016 and 2026.", [
+            "between twenty sixteen and twenty twenty-six",
+            "between 20 sixteen and twenty 26",
+            "between twenty 16 and 20 twenty six",
+            "between 2016 and twenty twenty 6",
+            "between 2016 and 20 20 6",
+            "between 2016 and 2020 6",
+            "between 2016 and twenty 20 6",
+            "between 201 six and 202 six",
+            "between two oh 16 and two zero 2 six",
+            "between 2000 16 and 2000 26",
+            "between two thousand sixteen and two thousand and twenty six",
+            "between 2000 and 16 and 2000 and 20 6",
+        ])
+        self.matched("In 1999", ["in nineteen ninety nine", "in 19 ninety 9"])
+        self.matched("In 2005", ["in twenty oh five", "in twenty zero 5", "in two thousand five"])
+
+    def test_ordinal_in_month_only(self):
+        self.matched("collected on September 5.", [
+            "collected on September fifth", "collected on September the fifth",
+            "collected on the fifth of September", "collected on September 5th",
+            "collected on September five", "collected on Sept fifth",
+        ])
+        self.matched("on March 21", ["on march twenty-first", "on March 21st"])
+        self.matched("on July 31st", ["on july thirty first", "on july 31"])
+        f=Forms(["September 5","Some other 5"])
+        self.assertEqual(f.normalize_text("the fifth item"), units("the fifth item"))
+        self.assertEqual(f.normalize_text("August fifth"), units("August fifth"))
+
+    def test_year_finishes_after_committed_partial_digits(self):
+        t=SpokenTracker(["Between 2016 and 2026.", "Next sentence."])
+        self.assertEqual(t.feed("between 2016 and 202", 1.).offset, 9)
+        pos=t.feed("between 2016 and 202 six", 1.32)
+        self.assertEqual((pos.offset,pos.prompt_line), (10,1))
+
+    def test_wrong_month_date_and_year(self):
+        for line,wrong in [
+            ("collected on September 5","collected on August 5"),
+            ("collected on September 5","collected on September sixth"),
+            ("collected on September 5","collected on September fifteenth"),
+            ("collected on September 5","collected on September 25th"),
+            ("between 2016 and 2026","between 2016 and 2025"),
+            ("between 2016 and 2026","between 2016 and 20206"),
+            ("between 2016 and 2026","between 2016 and twenty sixteen"),
+        ]:
+            with self.subTest(wrong=wrong):
+                t=SpokenTracker([line, "Next sentence"])
+                for n in range(1,len(wrong.split())+1):
+                    pos=t.feed(" ".join(wrong.split()[:n]), n*.32)
+                    self.assertEqual(pos.prompt_line, 0)
+
+    def test_streamed_english_forms_preserve_word_positions(self):
+        t=SpokenTracker(["Taylor led AABTC’s city office.", "Between 2016 and 2026.",
+                         "Collected on September 5.", "Next question."])
+        speech=""
+        for i,(part,expected) in enumerate([
+            ("Taylor led", (0,2,0)), ("A A B", (0,2,0)), ("T C", (0,2,0)),
+            ("S", (0,3,0)), ("city office", (0,5,1)),
+            ("between twenty 16", (1,5,1)), ("and 20", (1,8,1)),
+            ("twenty six", (1,10,2)), ("collected on September", (2,3,2)),
+            ("the fifth", (2,4,3)), ("next question", (3,2,3)),
+        ]):
+            speech+=" "+part
+            pos=t.feed(speech, (i+1)*.32)
+            self.assertEqual((pos.line,pos.offset,pos.prompt_line), expected, part)
+
     def test_number(self):
         self.matched("本月 125",["本月一百二十五","本月一二五","本月125"])
         self.matched("有 2,500 人",["有两千五百人","有二千五百人","有2500人"])
