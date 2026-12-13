@@ -10,7 +10,7 @@
 
 完整解压后双击 **CueTrack.exe**，保留旁边的 `runtime` 文件夹。首次阅读并同意[有道模型许可](https://github.com/netease-youdao/Confucius4-R2T2/blob/62757213befa282e7fbfe1bfde3c29577781527c/MODEL_LICENSE_zh)后，程序会从 Hugging Face 自动下载约 2.18 GB 的 Q8 权重，支持分块续传和 SHA-256 校验。建议系统盘预留 5 GB。等到「本地模型就绪」即可使用，之后可以离线启动。
 
-免安装版自带 Python、Qt 和原生识别引擎，无需 WSL 或 CUDA 工具包。语音跟稿需要支持 Vulkan 的显卡和驱动，推荐 6 GB 以上独显。已在 RTX 5060 Laptop 上验证。其他设备的实时性能取决于硬件。程序未做代码签名，请从本仓库的 Releases 获取并核对校验值。[构建说明](windows/BUILD.md)
+免安装版自带 Python、Qt 和原生识别引擎，无需 WSL 或 CUDA 工具包。语音跟稿需要支持 Vulkan 的显卡和驱动，推荐 6 GB 以上独显。已在 RTX 5060 Laptop 上验证。其他设备的实时性能取决于硬件。程序未做代码签名，请从本仓库的 Releases 获取并核对校验值。[构建说明](packaging/windows/BUILD.md)
 
 ![CueTrack 文稿库与排版设置](docs/desktop.png)
 
@@ -27,7 +27,22 @@
 
 ![当前句和下一句的显示效果](docs/prompt.png)
 
-在「提词样式」中调整字体、行距、配色、动画、屏幕和窗口尺寸。[完整操作说明](UI.md)
+在「提词样式」中调整字体、行距、配色、动画、屏幕和窗口尺寸。[完整操作说明](docs/UI.md)
+
+## 仓库导航
+
+| 目录 | 内容 |
+| --- | --- |
+| [src/cuetrack](src/cuetrack) | 桌面程序。应用入口在 `app`，窗口在 `ui`，音频采集在 `audio`，语音识别在 `asr`，跟稿算法在 `alignment`，文稿和模型管理在 `storage`，图标在 `assets`。 |
+| [native/windows](native/windows) | Windows 启动器和 Vulkan 识别接口的 C 源码 |
+| [packaging/windows](packaging/windows/BUILD.md) | Windows 构建说明、依赖校验、编译和 ZIP 打包脚本 |
+| [scripts](scripts) | 模型下载、WSL 环境配置和命令行跟稿 |
+| [tests](tests) | 单元测试和桌面回放检查 |
+| [benchmarks](benchmarks) | 测试音频准备、跟稿延迟和脱稿找回评测 |
+| [experiments](experiments) | Whisper、Zipformer 等备选引擎与多模型实验 |
+| [docs](docs) | 操作说明与界面截图 |
+
+根目录的 `CueTrack.cmd` 和 `cuetrack_ui.py` 保留原有启动方式。开发时从仓库根目录执行以下命令。实验和测试不随免安装版分发。
 
 ## 从源码运行
 
@@ -44,7 +59,7 @@ git clone https://github.com/xhml-tangf/CueTrack.git
 Set-Location CueTrack
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -X utf8 fetch_stream.py r2
+.\.venv\Scripts\python.exe -X utf8 -m scripts.fetch_stream r2
 git clone https://github.com/netease-youdao/Confucius4-R2T2.git results/stream/r2
 git -C results/stream/r2 checkout 62757213befa282e7fbfe1bfde3c29577781527c
 wsl.exe
@@ -63,9 +78,9 @@ python -m pip install --no-deps qwen-asr==0.0.6
 python -m pip install pybind11 pypinyin rapidfuzz cmudict==1.1.3 accelerate==1.12.0 transformers==4.57.6 sox soundfile librosa soynlp nagisa
 mkdir -p results/stream/build
 curl -fLsS https://codeload.github.com/ggml-org/llama.cpp/tar.gz/ad6c66839af3c5646fba8c6c2e2087a1e4e38948 | tar -xz -C results/stream/build
-bash build_stream_r2.sh
-source stream_env.sh r2
-python -c 'from stream_r2 import R2; from spoken_tracker import SpokenTracker'
+bash scripts/build_stream_r2.sh
+source scripts/stream_env.sh r2
+python -c 'from cuetrack.asr.stream_r2 import R2; from cuetrack.alignment.spoken_tracker import SpokenTracker'
 exit
 ~~~
 
@@ -81,15 +96,17 @@ exit
 
 ~~~powershell
 .\.venv\Scripts\python.exe -X utf8 -m unittest -q
-.\.venv\Scripts\python.exe -X utf8 check_overlay.py --quick
+.\.venv\Scripts\python.exe -X utf8 -m tests.check_overlay --quick
 ~~~
 
 如需用公开录音测试跳读、回读和双窗口，先阅读[数据来源说明](THIRD_PARTY.md)，再运行以下命令。
 
 ~~~powershell
-.\.venv\Scripts\python.exe paired_data.py
-.\.venv\Scripts\python.exe -X utf8 check_overlay.py
+.\.venv\Scripts\python.exe -m benchmarks.paired_data
+.\.venv\Scripts\python.exe -X utf8 -m tests.check_overlay
 ~~~
+
+其他命令行工具也按模块运行。在 PowerShell 中先执行 `$env:PYTHONPATH = (Resolve-Path .\src).Path`，再用 `.\.venv\Scripts\python.exe -m scripts.script_follow --help` 查看参数。在 WSL 中，`source scripts/stream_env.sh r2` 已设置模块路径，可用 `python -m benchmarks.paired_run --help` 查看评测选项。
 
 ## 本地数据
 

@@ -1,4 +1,7 @@
 .venv/
+*.egg-info/
+# Legacy Windows shortcuts may still load this local icon.
+/cuetrack.ico
 .local/
 __pycache__/
 gpu/
