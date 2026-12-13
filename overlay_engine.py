@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 Edward
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Persistent, local WSL worker. New generations reset both ASR and script state."""
+import base64
+import json
+import os
+import sys
+from time import perf_counter
+
+
+class Replaced(Exception):
+    def __init__(self,message):
+        self.message=message
+
+
+class Feed:
+    samples=None
+
+    def __init__(self,cmd,send):
+        from spoken_tracker import SpokenTracker
+        self.tracker=SpokenTracker(cmd["script"])
+        self.send=send
+        self.gen=cmd["gen"]
+        line,word=cmd["start"]
+        if not 0<=line<len(self.tracker.lines) or not 0<=word<len(self.tracker.lines[line]):
+            raise ValueError("Invalid starting position")
+        if line or word:
+            self.tracker.cursor=sum(map(len,self.tracker.lines[:line]))+word-1
+            self.tracker.last_move=0.
+        self.buffer=bytearray()
+        self.resets=[]
+        self.start=perf_counter()
+
+    def read(self,a,b):
+        import numpy as np
+        size=(b-a)*4
+        while len(self.buffer)<size:
+            raw=sys.stdin.buffer.readline()
+            if not raw:return None
+            if raw.startswith(b"@"):
+                self.buffer.extend(base64.b64decode(raw[1:]))
+            else:
+                raise Replaced(json.loads(raw))
+        buf=bytes(self.buffer[:size])
+        del self.buffer[:size]
+        self.audio=b/16000
+        return np.frombuffer(buf,dtype="<f4").copy()
+
+    def emit(self,text):
+        p=self.tracker.feed(text,perf_counter()-self.start)
+        self.send("progress",gen=self.gen,line=p.line,offset=p.offset,prompt=p.prompt_line,
+                  advanced=bool(p.advanced),status=p.status,audio=self.audio,restarted=bool(self.resets))
+        self.resets.clear()
+
+
+def main():
+    out=os.fdopen(os.dup(1),"w",encoding="utf8")
+    with open(os.devnull,"w") as dev:
+        os.dup2(dev.fileno(),1)
+        os.dup2(dev.fileno(),2)
+    def send(kind,**kwargs):
+        print(json.dumps(dict(kind=kind,**kwargs)),file=out,flush=True)
+    try:
+        import numpy as np
+        import torch
+        from stream_r2 import R2
+        from stream_suite import Trial
+        from script_tracker import dictionary
+        torch.set_num_threads(3)
+        with torch.inference_mode():
+            model=R2(0,5120)
+            model(Trial(["warmup"],np.zeros(32000,np.float32),True),"zh")
+            dictionary()
+            send("ready")
+            cmd=None
+            while True:
+                if cmd is None:
+                    raw=sys.stdin.buffer.readline()
+                    if not raw:break
+                    if raw.startswith(b"@"):continue
+                    cmd=json.loads(raw)
+                if cmd["cmd"]=="quit":break
+                if cmd["cmd"]=="start":
+                    try:
+                        feed=Feed(cmd,send)
+                        send("started",gen=feed.gen)
+                        model(feed,cmd["lang"],guard=True)
+                    except Replaced as swap:
+                        cmd=swap.message
+                        continue
+                cmd=None
+    except Exception as exc:
+        send("error",detail=str(exc)[:350])
+        raise
+
+
+if __name__=="__main__":
+    main()
