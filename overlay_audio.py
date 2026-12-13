@@ -32,6 +32,7 @@ class LocalAudio(QObject):
     def __init__(self,parent=None):
         super().__init__(parent)
         self.proc=None
+        self.runtime=None
         self.ready=False
         self.playing=False
         self.gen=0
@@ -39,13 +40,16 @@ class LocalAudio(QObject):
         self.timer=QTimer(self,interval=16)
         self.timer.timeout.connect(self.pump)
         self.timeout=QTimer(self,interval=120000,singleShot=True)
-        self.timeout.timeout.connect(lambda:self.failed("模型启动超时，请检查 WSL 和显卡。"))
+        self.timeout.timeout.connect(lambda:self.failed("模型启动超时，请检查显卡驱动和可用内存。"))
         self.preview=None
         self.err=""
         self.buf=b""
 
     def launch(self):
         if self.proc:return
+        if self.runtime and not self.runtime.prepare(self.parent()):
+            self.message.emit(dict(kind="cancelled"))
+            return
         self.err=""
         self.buf=b""
         p=self.proc=QProcess(self)
@@ -54,14 +58,18 @@ class LocalAudio(QObject):
         p.readyReadStandardError.connect(self.read_err)
         p.finished.connect(self.exited)
         p.errorOccurred.connect(self.process_error)
-        cmd=["bash","-lc","source stream_env.sh r2 && exec python -u overlay_engine.py"]
-        if os.name=="nt":cmd.insert(0,"wsl.exe")
+        if self.runtime:
+            p.setWorkingDirectory(str(self.runtime.engine))
+            cmd=self.runtime.command()
+        else:
+            cmd=["bash","-lc","source stream_env.sh r2 && exec python -u overlay_engine.py"]
+            if os.name=="nt":cmd.insert(0,"wsl.exe")
         p.start(cmd[0],cmd[1:])
         self.timeout.start()
 
     def process_error(self,status):
         if status==QProcess.ProcessError.FailedToStart and self.sender() is self.proc:
-            self.failed("无法启动 WSL，请检查本机的 WSL 安装。")
+            self.failed("无法启动本地引擎，请重新完整解压程序。" if self.runtime else "无法启动 WSL，请检查本机的 WSL 安装。")
 
     def read_err(self):
         if self.sender() is self.proc:

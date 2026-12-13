@@ -645,6 +645,11 @@ class Panel(QWidget,Appearance):
 
     def event_message(self,event):
         kind=event["kind"]
+        if kind=="cancelled":
+            self.waiting=False
+            self.pending_preview=None
+            self.set_status("模型未启动")
+            return
         if kind=="ready":
             if self.waiting:self.begin(self.pending_preview)
             else:self.set_status("本地模型就绪")
@@ -733,10 +738,11 @@ def setup():
     return app
 
 
-def main():
+def main(runtime=None):
     if os.name=="nt":ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CueTrack.Desktop")
     app=setup()
-    name="CueTrack.Desktop.Local."+os.environ.get("USERNAME","local")
+    if runtime:runtime.translate(app)
+    name=("CueTrack.Windows." if runtime else "CueTrack.Desktop.Local.")+os.environ.get("USERNAME","local")
     other=QLocalSocket()
     other.connectToServer(name)
     if other.waitForConnected(300):
@@ -745,7 +751,8 @@ def main():
     server=QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     if not server.listen(name):return 1
-    panel=Panel()
+    panel=Panel(runtime.prefs if runtime else PREFS)
+    panel.audio.runtime=runtime
     def restore():
         conn=server.nextPendingConnection()
         if conn:conn.deleteLater()

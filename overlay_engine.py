@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Edward
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Persistent, local WSL worker. New generations reset both ASR and script state."""
+"""Persistent local worker. New generations reset both ASR and script state."""
+from contextlib import nullcontext
 import base64
 import json
 import os
@@ -53,7 +54,7 @@ class Feed:
         self.resets.clear()
 
 
-def main():
+def main(native=None):
     out=os.fdopen(os.dup(1),"w",encoding="utf8")
     with open(os.devnull,"w") as dev:
         os.dup2(dev.fileno(),1)
@@ -62,14 +63,22 @@ def main():
         print(json.dumps(dict(kind=kind,**kwargs)),file=out,flush=True)
     try:
         import numpy as np
-        import torch
         from stream_r2 import R2
-        from stream_suite import Trial
         from script_tracker import dictionary
-        torch.set_num_threads(3)
-        with torch.inference_mode():
-            model=R2(0,5120)
-            model(Trial(["warmup"],np.zeros(32000,np.float32),True),"zh")
+        if native is None:
+            import torch
+            torch.set_num_threads(3)
+            mode=torch.inference_mode()
+        else:
+            mode=nullcontext()
+        with mode:
+            if native is None:
+                from stream_suite import Trial
+                model=R2(0,5120)
+                model(Trial(["warmup"],np.zeros(32000,np.float32),True),"zh")
+            else:
+                model=R2(0,5120,backend=native())
+                model.model.warmup()
             dictionary()
             send("ready")
             cmd=None

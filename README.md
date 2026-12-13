@@ -4,6 +4,14 @@
 
 把提词窗放到屏幕顶部的摄像头下方。第一句显示正在读的内容，第二句完整预览下文。读到哪一个字或英文单词，窗口就标到哪里。说完一句后，下一句平滑上移。
 
+## 下载 Windows 免安装版
+
+**[下载 CueTrack 1.0.0 · Windows x64](https://github.com/xhml-tangf/CueTrack/releases/download/v1.0.0/CueTrack-1.0.0-Windows-x64.zip)** · [发布说明和 SHA-256](https://github.com/xhml-tangf/CueTrack/releases/tag/v1.0.0)
+
+完整解压后双击 **CueTrack.exe**，保留旁边的 `runtime` 文件夹。首次阅读并同意[有道模型许可](https://github.com/netease-youdao/Confucius4-R2T2/blob/62757213befa282e7fbfe1bfde3c29577781527c/MODEL_LICENSE_zh)后，程序会从 Hugging Face 自动下载约 2.18 GB 的 Q8 权重，支持分块续传和 SHA-256 校验。建议系统盘预留 5 GB。等到「本地模型就绪」即可使用，之后可以离线启动。
+
+免安装版自带 Python、Qt 和原生识别引擎，无需 WSL 或 CUDA 工具包。语音跟稿需要支持 Vulkan 的显卡和驱动，推荐 6 GB 以上独显。已在 RTX 5060 Laptop 上验证。其他设备的实时性能取决于硬件。程序未做代码签名，请从本仓库的 Releases 获取并核对校验值。[构建说明](windows/BUILD.md)
+
 ![CueTrack 文稿库与排版设置](docs/desktop.png)
 
 ## 使用方式
@@ -19,7 +27,7 @@
 
 ## 从源码运行
 
-本仓库发布 Windows 桌面端源码。首次安装需要联网取得第三方依赖和权重，完成安装后可离线运行。仓库不含安装包、模型、GPU 运行库、麦克风录音或个人文稿。
+下方是开发和实验用的 WSL + CUDA 路线。使用上述免安装版可跳过本节。
 
 已验证的环境为 Windows x64、Python 3.12、WSL 2、NVIDIA RTX 5060 Laptop 和 CUDA 12。Windows 使用 PySide6 显示界面和采集声音，WSL 运行有道 Confucius4-R2T2 Q8_0，按 320 ms 音频块流式识别。WSL 的默认发行版需要能执行 `nvidia-smi`，并能从 Windows 项目目录进入对应挂载路径。
 
@@ -81,7 +89,7 @@ exit
 
 ## 本地数据
 
-文稿库使用 `.local/scripts.sqlite3`，偏好设置写入 `.local/window.json`。这些文件没有加密，归档的文稿仍然保留。语音识别通过本地进程管道传输音频，桌面端不保存麦克风录音。分享整个桌面时，请先检查提词窗是否会被共享。
+免安装版将文稿库 `scripts.sqlite3`、偏好设置 `window.json` 及模型目录 `models` 保存在 `%LOCALAPPDATA%\CueTrack`。源码版使用项目下的 `.local` 存放文稿和偏好。两者独立。这些文件没有加密，归档的文稿仍然保留。语音识别通过本地进程管道传输音频，桌面端不保存麦克风录音。分享整个桌面前，请检查提词窗是否会被共享。
 
 ## 许可
 

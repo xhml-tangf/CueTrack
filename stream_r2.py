@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Edward
 # SPDX-License-Identifier: AGPL-3.0-only
 """Youdao R2T2 streaming, native CUDA llama.cpp GGUF, stable outputs."""
-from r2t2_llama import R2T2LlamaASRModel
 import numpy as np
 
 class R2:
-    def __init__(self,unfixed,step,quant="q8"):
+    def __init__(self,unfixed,step,quant="q8",*,backend=None):
         self.unfixed=unfixed
         self.step=step
+        if backend is not None:
+            self.model=backend
+            return
+        from r2t2_llama import R2T2LlamaASRModel
         directory,weights={"q4":("models/r2q4","Q4_K_M"),"q8":("models/r2","Q8_0")}[quant]
         self.model=R2T2LlamaASRModel.LlamaNative("models/r2",directory,n_ctx=4096,n_batch=1024,
                                                 model_gguf_name=f"Confucius4-R2T2-{weights}.gguf",
